@@ -308,7 +308,7 @@ static const struct ConfigOption options[] = {
     {.name = "stick_deadzone",                 .type = CONFIG_TYPE_UINT, .uintValue = &configStickDeadzone},
     {.name = "rumble_strength",                .type = CONFIG_TYPE_UINT, .uintValue = &configRumbleStrength},
     {.name = "gamepad_number",                 .type = CONFIG_TYPE_UINT, .uintValue = &configGamepadNumber},
-    {.name = "background_gamepad",             .type = CONFIG_TYPE_UINT, .boolValue = &configBackgroundGamepad},
+    {.name = "background_gamepad",             .type = CONFIG_TYPE_BOOL, .boolValue = &configBackgroundGamepad},
     {.name = "extended_reports",               .type = CONFIG_TYPE_BOOL, .boolValue = &configExtendedReports},
 #ifndef HANDHELD
     {.name = "disable_gamepads",               .type = CONFIG_TYPE_BOOL, .boolValue = &configDisableGamepads},
@@ -833,6 +833,10 @@ NEXT_OPTION:
     if (configDjuiTheme >= DJUI_THEME_MAX) { configDjuiTheme = 0; }
     if (configDjuiScale >= 5) { configDjuiScale = 0; }
 
+    if (configInputDelay > INPUT_BUFFER_MAX_DELAY) { configInputDelay = INPUT_BUFFER_MAX_DELAY; }
+}
+
+static void configfile_apply_cli_opts(void) {
     if (gCLIOpts.fullscreen == 1) {
         configWindow.fullscreen = true;
     } else if (gCLIOpts.fullscreen == 2) {
@@ -851,12 +855,12 @@ NEXT_OPTION:
         enable_mod(gCLIOpts.enableMods[i]);
     }
     free(gCLIOpts.enableMods);
+    gCLIOpts.enableMods = NULL;
+    gCLIOpts.enabledModsCount = 0;
 
     if (gCLIOpts.playerCount != 0) {
         configAmountOfPlayers = MIN(gCLIOpts.playerCount, MAX_PLAYERS);
     }
-
-    if (configInputDelay > INPUT_BUFFER_MAX_DELAY) { configInputDelay = INPUT_BUFFER_MAX_DELAY; }
 
 #ifndef COOPNET
     configNetworkSystem = NS_SOCKET;
@@ -908,6 +912,7 @@ void configfile_load(void) {
         configfile_save(configfile_backup_name());
     }
 #endif
+    configfile_apply_cli_opts();
 }
 
 static void configfile_save_option(FILE *file, const struct ConfigOption *option, bool isSecret) {

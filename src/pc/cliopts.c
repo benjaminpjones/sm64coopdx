@@ -90,10 +90,10 @@ bool parse_cli_opts(int argc, char* argv[]) {
         } else if (!strcmp(argv[i], "--server") && (i + 1) < argc) {
             gCLIOpts.network = NT_SERVER;
             arg_uint("--server <port>", argv[++i], &gCLIOpts.networkPort);
-        } else if (!strcmp(argv[i], "--client") && (((i + 1) < argc) || (i + 2) < argc)) {
+        } else if (!strcmp(argv[i], "--client") && (i + 1) < argc) {
             gCLIOpts.network = NT_CLIENT;
             arg_string("--client <ip>", argv[++i], gCLIOpts.joinIp, IP_MAX_LEN);
-            if ((i + 2) < argc) {
+            if ((i + 1) < argc && argv[i + 1][0] != '-') {
                 arg_uint("--client <port>", argv[++i], &gCLIOpts.networkPort);
             } else {
                 gCLIOpts.networkPort = 7777;
