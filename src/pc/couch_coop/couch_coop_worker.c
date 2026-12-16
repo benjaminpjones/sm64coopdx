@@ -326,6 +326,15 @@ void couch_coop_worker_handle_events(void) {
         return;
     }
 #endif
+#ifndef OSX_BUILD
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT) {
+            game_exit();
+            return;
+        }
+    }
+#endif
 
     uint32_t tw = sWorkerShm->targetWidth;
     uint32_t th = sWorkerShm->targetHeight;
