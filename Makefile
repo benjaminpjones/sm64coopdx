@@ -1154,17 +1154,14 @@ load: $(ROM)
 
 libultra: $(BUILD_DIR)/libultra.a
 
-$(BUILD_DIR)/$(RPC_LIBS):
-	@$(CP) -f $(RPC_LIBS) $(BUILD_DIR)
+BUILD_EXTRA_FILES := $(RPC_LIBS) $(DISCORD_SDK_LIBS) $(COOPNET_LIBS) $(UPDATER_EXEC)
+BUILD_EXTRA_TARGETS := $(addprefix $(BUILD_DIR)/,$(notdir $(BUILD_EXTRA_FILES)))
 
-$(BUILD_DIR)/$(DISCORD_SDK_LIBS):
-	@$(CP) -f $(DISCORD_SDK_LIBS) $(BUILD_DIR)
-
-$(BUILD_DIR)/$(COOPNET_LIBS):
-	@$(CP) -f $(COOPNET_LIBS) $(BUILD_DIR)
-
-$(BUILD_DIR)/$(UPDATER_EXEC):
-	@$(CP) -f $(UPDATER_EXEC) $(BUILD_DIR)
+define copy_to_build_dir
+$(BUILD_DIR)/$(notdir $(1)): $(1)
+	@$$(CP) -f $$< $$@
+endef
+$(foreach f,$(BUILD_EXTRA_FILES),$(eval $(call copy_to_build_dir,$(f))))
 
 $(BUILD_DIR)/$(LANG_DIR):
 	@$(CP) -f -r $(LANG_DIR) $(BUILD_DIR)
@@ -1519,7 +1516,7 @@ ifeq ($(TARGET_N64),1)
   $(BUILD_DIR)/$(TARGET).objdump: $(ELF)
 	$(OBJDUMP) -D $< > $@
 else
-  $(EXE): $(O_FILES) $(MIO0_FILES:.mio0=.o) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(BUILD_DIR)/$(RPC_LIBS) $(BUILD_DIR)/$(DISCORD_SDK_LIBS) $(BUILD_DIR)/$(COOPNET_LIBS) $(BUILD_DIR)/$(UPDATER_EXEC) $(BUILD_DIR)/$(LANG_DIR) $(BUILD_DIR)/$(MOD_DIR) $(BUILD_DIR)/$(PALETTES_DIR)
+  $(EXE): $(O_FILES) $(MIO0_FILES:.mio0=.o) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(BUILD_EXTRA_TARGETS) $(BUILD_DIR)/$(LANG_DIR) $(BUILD_DIR)/$(MOD_DIR) $(BUILD_DIR)/$(PALETTES_DIR)
 	@$(PRINT) "$(GREEN)Linking executable: $(BLUE)$@ $(NO_COL)\n"
 	$(V)$(LD) $(PROF_FLAGS) -L $(BUILD_DIR) -o $@ $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(LDFLAGS)
 endif
@@ -1546,6 +1543,7 @@ all:
 	@if [ "$(USE_APP)" = "0" ]; then \
 		rm -rf build/us_pc/sm64coopdx.app; \
   else \
+		set -e; \
 		$(PRINT) "$(GREEN)Creating App Bundle: $(BLUE)build/us_pc/sm64coopdx.app\n"; \
 		rm -rf $(APP_DIR); \
 		rm -rf build/us_pc/sm64coopdx.app; \
@@ -1556,23 +1554,33 @@ all:
     cp -r build/us_pc/lang $(APP_RESOURCES_DIR); \
     cp -r build/us_pc/dynos $(APP_RESOURCES_DIR); \
     cp -r build/us_pc/palettes $(APP_RESOURCES_DIR); \
-		cp build/us_pc/discord_game_sdk.dylib $(APP_MACOS_DIR); \
-    cp build/us_pc/libdiscord_game_sdk.dylib $(APP_MACOS_DIR); \
-    cp build/us_pc/libcoopnet.dylib $(APP_MACOS_DIR); \
-    cp build/us_pc/coopdx_updater $(APP_MACOS_DIR); \
-    codesign --force --deep --sign - $(APP_MACOS_DIR)/coopdx_updater > /dev/null 2>&1; \
-    cp build/us_pc/libjuice.1.6.2.dylib $(APP_MACOS_DIR); \
+		if [ "$(DISCORD_SDK)" = "1" ]; then \
+			cp build/us_pc/discord_game_sdk.dylib $(APP_MACOS_DIR); \
+			cp build/us_pc/libdiscord_game_sdk.dylib $(APP_MACOS_DIR); \
+		fi; \
+		if [ "$(COOPNET)" = "1" ]; then \
+			cp build/us_pc/libcoopnet.dylib $(APP_MACOS_DIR); \
+			cp build/us_pc/libjuice.1.6.2.dylib $(APP_MACOS_DIR); \
+		fi; \
+		if [ "$(UPDATER)" = "1" ]; then \
+			cp build/us_pc/coopdx_updater $(APP_MACOS_DIR); \
+			codesign --force --deep --sign - $(APP_MACOS_DIR)/coopdx_updater > /dev/null 2>&1; \
+		fi; \
     cp $(SDL_LIB) $(APP_MACOS_DIR)/libSDL3.dylib; \
+    chmod u+w $(APP_MACOS_DIR)/libSDL3.dylib; \
     install_name_tool -change $(SDL_ID) @executable_path/libSDL3.dylib $(APP_MACOS_DIR)/sm64coopdx > /dev/null 2>&1; \
 		install_name_tool -id @executable_path/libSDL3.dylib $(APP_MACOS_DIR)/libSDL3.dylib > /dev/null 2>&1; \
     codesign --force --deep --sign - $(APP_MACOS_DIR)/libSDL3.dylib > /dev/null 2>&1; \
     cp $(GLEW_LIB) $(APP_MACOS_DIR)/libGLEW.dylib; \
+    chmod u+w $(APP_MACOS_DIR)/libGLEW.dylib; \
     install_name_tool -change $(GLEW_ID) @executable_path/libGLEW.dylib $(APP_MACOS_DIR)/sm64coopdx > /dev/null 2>&1; \
 		install_name_tool -id @executable_path/libGLEW.dylib $(APP_MACOS_DIR)/libGLEW.dylib > /dev/null 2>&1; \
     codesign --force --deep --sign - $(APP_MACOS_DIR)/libGLEW.dylib > /dev/null 2>&1; \
-    mkdir res/build; \
-    xcrun actool res/icon.icon --compile res/build --app-icon icon --output-partial-info-plist res/build/Info.plist --minimum-deployment-target $(MIN_MACOS_VERSION) --platform macosx > /dev/null 2>&1; \
-    mv res/build/Assets.car $(APP_RESOURCES_DIR)/; \
+    rm -rf res/build; \
+    mkdir -p res/build; \
+    if xcrun actool res/icon.icon --compile res/build --app-icon icon --output-partial-info-plist res/build/Info.plist --minimum-deployment-target $(MIN_MACOS_VERSION) --platform macosx > /dev/null 2>&1 && [ -f res/build/Assets.car ]; then \
+      mv res/build/Assets.car $(APP_RESOURCES_DIR)/; \
+    fi; \
     cp res/icon.icns $(APP_RESOURCES_DIR)/; \
     rm -rf res/build; \
 		echo "APPL????" > $(APP_CONTENTS_DIR)/PkgInfo; \

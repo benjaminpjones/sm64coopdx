@@ -93,6 +93,20 @@ jobs:
               run: |
                 codesign --force --deep --sign - ./build/us_pc/sm64coopdx.app
 
+            - name: Verify App Bundle (macOS)
+              if: ${{ contains(matrix.platform.name, 'macOS') }}
+              run: |
+                set -e
+                APP_MACOS=./build/us_pc/sm64coopdx.app/Contents/MacOS
+                for f in sm64coopdx libSDL3.dylib libGLEW.dylib libcoopnet.dylib libjuice.1.6.2.dylib discord_game_sdk.dylib libdiscord_game_sdk.dylib coopdx_updater; do
+                  test -f "$APP_MACOS/$f" || { echo "Missing bundled file: $APP_MACOS/$f"; exit 1; }
+                done
+                if otool -L "$APP_MACOS/sm64coopdx" | grep -E '/opt/homebrew|/usr/local'; then
+                  echo "sm64coopdx still references non-bundled Homebrew/local dylibs"
+                  exit 1
+                fi
+                "$APP_MACOS/sm64coopdx" --help
+
             - name: Generate hash
               run: |
                 cd tools
