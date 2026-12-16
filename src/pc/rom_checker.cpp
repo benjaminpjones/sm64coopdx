@@ -15,6 +15,7 @@ extern "C" {
 #include "mods/mods.h"
 #include "loading.h"
 #include "fs/fs.h"
+#include "couch_coop/couch_coop.h"
 }
 
 namespace fs = std::filesystem;
@@ -94,6 +95,14 @@ void legacy_folder_handler(void) {
 }
 
 bool main_rom_handler(void) {
+    if (couch_coop_is_worker()) {
+        struct CouchSlotShm *shm = couch_coop_worker_get_shm();
+        if (shm && shm->romPath[0] && std::filesystem::exists(std::filesystem::path(shm->romPath))) {
+            snprintf(gRomFilename, SYS_MAX_PATH, "%s", shm->romPath);
+            gRomIsValid = true;
+            return true;
+        }
+    }
     if (scan_path_for_rom(fs_get_write_path(""))) { return true; }
     scan_path_for_rom(sys_exe_path_dir());
     return gRomIsValid;

@@ -22,6 +22,7 @@
 #include "pc/debuglog.h"
 #include "pc/pc_main.h"
 #include "pc/gfx/gfx_pc.h"
+#include "pc/couch_coop/couch_coop.h"
 #include "pc/fs/fmem.h"
 #include "game/hardcoded.h"
 #include "game/scroll_targets.h"
@@ -178,6 +179,11 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
         }
 
         djui_chat_box_create();
+
+        if (!couch_coop_is_worker() && configNetworkSystem == NS_SOCKET) {
+            unsigned int boundPort = configHostPort ? configHostPort : DEFAULT_PORT;
+            couch_coop_host_on_server_started(boundPort);
+        }
     }
 
     configfile_save(configfile_name());
@@ -696,6 +702,9 @@ void network_shutdown(bool sendLeaving, bool exiting, bool popup, bool reconnect
     gNetworkPlayerServer = NULL;
 
     if (sNetworkReconnectTimer <= 0 || sNetworkReconnectType != NS_COOPNET) {
+        if (!couch_coop_is_worker() && gNetworkType == NT_SERVER && !reconnecting) {
+            couch_coop_host_on_server_stopped();
+        }
         gNetworkType = NT_NONE;
     }
 

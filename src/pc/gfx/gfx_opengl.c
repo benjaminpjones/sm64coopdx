@@ -31,6 +31,8 @@
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_pc.h"
+#include "gfx_window_manager.h"
+#include "pc/couch_coop/couch_coop.h"
 
 #define TEX_CACHE_STEP 512
 
@@ -774,10 +776,36 @@ static void gfx_opengl_set_zmode_decal(bool zmode_decal) {
 }
 
 static void gfx_opengl_set_viewport(int x, int y, int width, int height) {
+    if (couch_coop_is_active()) {
+        uint32_t fullW = 0, fullH = 0;
+        int ox = 0, oy = 0;
+        gfx_wm_get_full_dimensions(&fullW, &fullH);
+        couch_coop_host_get_p1_viewport(fullW, fullH, &ox, &oy, NULL, NULL);
+        glViewport(x + ox, y + oy, width, height);
+        return;
+    }
     glViewport(x, y, width, height);
 }
 
 static void gfx_opengl_set_scissor(int x, int y, int width, int height) {
+    if (couch_coop_is_active()) {
+        uint32_t fullW = 0, fullH = 0, p1W = 0, p1H = 0;
+        int ox = 0, oy = 0;
+        gfx_wm_get_full_dimensions(&fullW, &fullH);
+        couch_coop_host_get_p1_viewport(fullW, fullH, &ox, &oy, &p1W, &p1H);
+        int sx0 = x + ox;
+        int sy0 = y + oy;
+        int sx1 = sx0 + width;
+        int sy1 = sy0 + height;
+        if (sx0 < ox) { sx0 = ox; }
+        if (sy0 < oy) { sy0 = oy; }
+        if (sx1 > ox + (int)p1W) { sx1 = ox + (int)p1W; }
+        if (sy1 > oy + (int)p1H) { sy1 = oy + (int)p1H; }
+        int sw = sx1 > sx0 ? (sx1 - sx0) : 0;
+        int sh = sy1 > sy0 ? (sy1 - sy0) : 0;
+        glScissor(sx0, sy0, sw, sh);
+        return;
+    }
     glScissor(x, y, width, height);
 }
 
@@ -874,6 +902,14 @@ static void gfx_opengl_start_frame(void) {
 }
 
 static void gfx_opengl_end_frame(void) {
+    if (couch_coop_is_active()) {
+        uint32_t fullW = 0, fullH = 0;
+        gfx_wm_get_full_dimensions(&fullW, &fullH);
+        couch_coop_host_composite_opengl(fullW, fullH);
+        if (opengl_prg) {
+            gfx_opengl_load_shader(opengl_prg);
+        }
+    }
 }
 
 static void gfx_opengl_finish_render(void) {

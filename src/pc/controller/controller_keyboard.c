@@ -6,6 +6,7 @@
 #include "controller_api.h"
 
 #include "../configfile.h"
+#include "pc/couch_coop/couch_coop.h"
 #include "controller_keyboard.h"
 
 #include "pc/gfx/gfx_window_manager.h"
@@ -111,6 +112,7 @@ static void keyboard_init(void) {
 }
 
 static void keyboard_read(OSContPad *pad) {
+    if (couch_coop_is_worker()) { return; }
     pad->button |= keyboard_buttons_down;
     const u32 xstick = keyboard_buttons_down & STICK_XMASK;
     const u32 ystick = keyboard_buttons_down & STICK_YMASK;

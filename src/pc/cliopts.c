@@ -121,6 +121,8 @@ bool parse_cli_opts(int argc, char* argv[]) {
             gCLIOpts.enableMods[gCLIOpts.enabledModsCount - 1] = strdup(argv[++i]);
         } else if (!strcmp(argv[i], "--headless")) {
             gCLIOpts.headless = true;
+        } else if (!strcmp(argv[i], "--couch-worker") && (i + 1) < argc) {
+            arg_string("--couch-worker <shm>", argv[++i], gCLIOpts.couchWorkerShm, SYS_MAX_PATH);
 #if defined(_WIN32)
         } else if (!strcmp(argv[i], "--backend") && (i + 1) < argc) {
             if (!strcmp(argv[i + 1], "opengl")) {

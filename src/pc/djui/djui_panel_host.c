@@ -12,9 +12,11 @@
 #include "pc/utils/misc.h"
 #include "pc/configfile.h"
 #include "pc/update_checker.h"
+#include "pc/couch_coop/couch_coop.h"
 
 static struct DjuiRect* sRectPort = NULL;
 static struct DjuiInputbox* sInputboxPort = NULL;
+static unsigned int sCouchCoopSelection = 0;
 #ifdef COOPNET
 static struct DjuiRect* sRectPassword = NULL;
 static struct DjuiInputbox* sInputboxPassword = NULL;
@@ -63,6 +65,22 @@ static void djui_panel_host_password_text_change(UNUSED struct DjuiBase* caller)
 }
 #endif
 
+static void djui_panel_host_couch_coop_change(UNUSED struct DjuiBase* base) {
+    unsigned int lp = sCouchCoopSelection + 1;
+    if (lp < 1) { lp = 1; }
+    if (lp > COUCH_MAX_PLAYERS) { lp = COUCH_MAX_PLAYERS; }
+    gCouchCoopDesiredPlayers = lp;
+    if (lp > 1) {
+        if (configAmountOfPlayers < COUCH_MAX_PLAYERS) { configAmountOfPlayers = COUCH_MAX_PLAYERS; }
+#ifdef COOPNET
+        if (configNetworkSystem == NS_COOPNET) {
+            configNetworkSystem = NS_SOCKET;
+            djui_panel_host_network_system_change(NULL);
+        }
+#endif
+    }
+}
+
 extern void djui_panel_do_host(bool reconnecting, bool playSound);
 static void djui_panel_host_do_host(struct DjuiBase* caller) {
     if (!djui_panel_host_port_valid()) {
@@ -78,9 +96,15 @@ static void djui_panel_host_do_host(struct DjuiBase* caller) {
 
     configHostPort = atoi(sInputboxPort->buffer);
 
+    bool couchCoopActive = (!couch_coop_is_worker() && gCouchCoopDesiredPlayers > 1);
+    if (couchCoopActive) {
+        if (configAmountOfPlayers < gCouchCoopDesiredPlayers) { configAmountOfPlayers = COUCH_MAX_PLAYERS; }
+        configNetworkSystem = NS_SOCKET;
+    }
+
     if (gNetworkType == NT_SERVER) {
         network_rehost_begin();
-    } else if (configNetworkSystem == NS_COOPNET || configAmountOfPlayers == 1 || configHideSocketWarning) {
+    } else if (configNetworkSystem == NS_COOPNET || configAmountOfPlayers == 1 || configHideSocketWarning || couchCoopActive) {
         network_reset_reconnect_and_rehost();
         djui_panel_do_host(false, true);
     } else {
@@ -183,6 +207,28 @@ void djui_panel_host_create(struct DjuiBase* caller) {
 
         djui_button_create(body, DLANG(HOST, SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_settings_create);
         djui_button_create(body, DLANG(HOST, MODS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_mods_create);
+
+        if (!couch_coop_is_worker() && configGraphicsBackend == GFX_WINDOW_BACKEND_OPENGL) {
+            sCouchCoopSelection = (gCouchCoopDesiredPlayers >= 1 && gCouchCoopDesiredPlayers <= COUCH_MAX_PLAYERS)
+                ? (gCouchCoopDesiredPlayers - 1) : 0;
+            char* couchChoices[] = {
+                DLANG(HOST, COUCH_COOP_OFF),
+                DLANG(HOST, COUCH_COOP_2P),
+                DLANG(HOST, COUCH_COOP_3P),
+                DLANG(HOST, COUCH_COOP_4P),
+            };
+            struct DjuiSelectionbox* couchBox = djui_selectionbox_create(
+                body,
+                DLANG(HOST, COUCH_COOP),
+                couchChoices,
+                4,
+                &sCouchCoopSelection,
+                djui_panel_host_couch_coop_change
+            );
+            if (gNetworkType == NT_SERVER) {
+                djui_base_set_enabled(&couchBox->base, false);
+            }
+        }
 
         struct DjuiRect* rect3 = djui_rect_container_create(body, 64);
         {

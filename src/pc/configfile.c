@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "configfile.h"
 #include "cliopts.h"
+#include "couch_coop/couch_coop.h"
 #include "gfx/gfx_screen_config.h"
 #include "gfx/gfx_window_manager.h"
 #include "controller/controller_api.h"
@@ -908,6 +909,7 @@ void configfile_load(void) {
         configfile_save(configfile_backup_name());
     }
 #endif
+    couch_coop_worker_apply_config();
 }
 
 static void configfile_save_option(FILE *file, const struct ConfigOption *option, bool isSecret) {

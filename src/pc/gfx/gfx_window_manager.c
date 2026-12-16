@@ -21,6 +21,7 @@
 #include "pc/utils/misc.h"
 #include "pc/mods/mod_import.h"
 #include "pc/rom_checker.h"
+#include "pc/couch_coop/couch_coop.h"
 
 static struct GfxWindowBackendAPI *sBackends[GFX_WINDOW_BACKEND_COUNT] = {
     [GFX_WINDOW_BACKEND_OPENGL] = &gfx_window_opengl,
@@ -102,6 +103,10 @@ static void gfx_wm_reset_dimension_and_pos(void) {
 }
 
 void gfx_wm_init(const char *window_title) {
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_gfx_init(window_title);
+        return;
+    }
     if (gCLIOpts.headless) { return; }
 #if defined(_WIN32)
     SetProcessDPIAware();
@@ -136,16 +141,39 @@ void gfx_wm_main_loop(void (*run_one_game_iter)(void)) {
     run_one_game_iter();
 }
 
-void gfx_wm_get_dimensions(uint32_t *width, uint32_t *height) {
+void gfx_wm_get_full_dimensions(uint32_t *width, uint32_t *height) {
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_get_dimensions(width, height);
+        return;
+    }
     if (currBackend == GFX_WINDOW_BACKEND_DUMMY) {
         if (width) { *width = 320; }
         if (height) { *height = 240; }
         return;
     }
-    int w, h;
-    SDL_GetWindowSize(sSdlWindow, &w, &h);
-    if (width) { *width = w; }
-    if (height) { *height = h; }
+    int w = 0, h = 0;
+    if (sSdlWindow) { SDL_GetWindowSize(sSdlWindow, &w, &h); }
+    if (width) { *width = (uint32_t)w; }
+    if (height) { *height = (uint32_t)h; }
+}
+
+void gfx_wm_get_dimensions(uint32_t *width, uint32_t *height) {
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_get_dimensions(width, height);
+        return;
+    }
+    uint32_t fullW = 0, fullH = 0;
+    gfx_wm_get_full_dimensions(&fullW, &fullH);
+    couch_coop_host_notify_window_size(fullW, fullH);
+    if (couch_coop_is_active()) {
+        uint32_t p1W = fullW, p1H = fullH;
+        couch_coop_host_get_p1_viewport(fullW, fullH, NULL, NULL, &p1W, &p1H);
+        if (width) { *width = p1W; }
+        if (height) { *height = p1H; }
+        return;
+    }
+    if (width) { *width = fullW; }
+    if (height) { *height = fullH; }
 }
 
 static void gfx_wm_onkeydown(int scancode, bool repeated) {
@@ -194,6 +222,10 @@ static void gfx_wm_ondropfile(char* path) {
 }
 
 void gfx_wm_handle_events(void) {
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_handle_events();
+        return;
+    }
     if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -258,40 +290,47 @@ void gfx_wm_set_scroll_callback(void (*on_scroll)(float, float)) {
 }
 
 bool gfx_wm_start_frame(void) {
+    if (couch_coop_is_worker()) { return couch_coop_worker_start_frame(); }
     return gfx_wm_backend()->start_frame();
 }
 
 void gfx_wm_swap_buffers_begin(void) {
+    if (couch_coop_is_worker()) { couch_coop_worker_swap_buffers_begin(); return; }
     gfx_wm_backend()->swap_buffers_begin();
 }
 
 void gfx_wm_swap_buffers_end(void) {
+    if (couch_coop_is_worker()) { return; }
     gfx_wm_backend()->swap_buffers_end();
 }
 
 double gfx_wm_get_time(void) {
+    if (couch_coop_is_worker()) { return 0.0; }
     return gfx_wm_backend()->get_time();
 }
 
 void gfx_wm_delay(u32 ms) {
+    if (couch_coop_is_worker()) { couch_coop_worker_delay(ms); return; }
     SDL_Delay(ms);
 }
 
 int gfx_wm_get_max_msaa(void) {
+    if (couch_coop_is_worker()) { return 0; }
     return gfx_wm_backend()->get_max_msaa();
 }
 
 void gfx_wm_set_window_title(const char *title) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_SetWindowTitle(sSdlWindow, title);
 }
 
 void gfx_wm_reset_window_title(void) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_SetWindowTitle(sSdlWindow, TITLE);
 }
 
 void gfx_wm_shutdown(void) {
+    if (couch_coop_is_worker()) { couch_coop_worker_shutdown(); return; }
     if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     if (SDL_WasInit(0)) {
         SDL_GLContext ctx = SDL_GL_GetCurrentContext();
@@ -302,22 +341,22 @@ void gfx_wm_shutdown(void) {
 }
 
 bool gfx_wm_has_focus(void) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return true; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return true; }
     return (SDL_GetWindowFlags(sSdlWindow) & SDL_WINDOW_INPUT_FOCUS);
 }
 
 void gfx_wm_start_text_input(void) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_StartTextInput(sSdlWindow);
 }
 
 void gfx_wm_stop_text_input(void) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_StopTextInput(sSdlWindow);
 }
 
 char *gfx_wm_get_clipboard_text(void) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return ""; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return ""; }
     static char sClipboardBuf[WAPI_CLIPBOARD_BUFSIZ];
 
     char *text = SDL_GetClipboardText();
@@ -328,12 +367,12 @@ char *gfx_wm_get_clipboard_text(void) {
 }
 
 void gfx_wm_set_clipboard_text(const char *text) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     SDL_SetClipboardText(text);
 }
 
 void gfx_wm_set_cursor_visible(bool visible) {
-    if (currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
+    if (couch_coop_is_worker() || currBackend == GFX_WINDOW_BACKEND_DUMMY) { return; }
     if (visible) {
         SDL_ShowCursor();
     } else {

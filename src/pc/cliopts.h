@@ -38,6 +38,7 @@ struct CLIOptions {
     int enabledModsCount;
     char** enableMods;
     bool headless;
+    char couchWorkerShm[SYS_MAX_PATH];
 #if defined(_WIN32)
     enum GfxWindowBackend backend;
 #endif

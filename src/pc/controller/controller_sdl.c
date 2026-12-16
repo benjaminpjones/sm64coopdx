@@ -18,6 +18,7 @@
 #include "pc/configfile.h"
 #include "pc/platform.h"
 #include "pc/fs/fs.h"
+#include "pc/couch_coop/couch_coop.h"
 
 #include "game/level_update.h"
 #include "game/first_person_cam.h"
@@ -104,6 +105,13 @@ static void controller_sdl_bind(void) {
 }
 
 static void controller_sdl_init(void) {
+    if (couch_coop_is_worker()) {
+        controller_sdl_bind();
+        sInitOk = true;
+        mouse_init_ok = true;
+        return;
+    }
+
     // Allows extended reports on PS4 and PS5 controllers
     if (configExtendedReports) {
         SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
@@ -244,72 +252,93 @@ static void controller_sdl_read(OSContPad *pad) {
 
     if (configDisableGamepads) { return; }
 
-    SDL_UpdateGamepads();
-
-    if (sSdlGamepad != NULL && !SDL_GamepadConnected(sSdlGamepad)) {
-        if (sSdlHaptic) { SDL_CloseHaptic(sSdlHaptic); sSdlHaptic = NULL; }
-        SDL_CloseGamepad(sSdlGamepad);
-        sSdlGamepad = NULL;
-    }
-
-    if ((!sSdlGamepad && !sSdlJoystick) || sLastGamepad != sSelectedGamepad) {
-        int numJoysticks;
-        SDL_JoystickID *ids = SDL_GetJoysticks(&numJoysticks);
-        if (ids == NULL) { return; }
-        if ((int)configGamepadNumber >= numJoysticks) { configGamepadNumber = MAX(numJoysticks - 1, 0); }
-        if (numJoysticks <= 0) {
-            SDL_free(ids);
-            return;
-        }
-        sSelectedGamepad = ids[configGamepadNumber];
-        SDL_free(ids);
-
-        if (sSdlHaptic) { SDL_CloseHaptic(sSdlHaptic); sSdlHaptic = NULL; }
-        if (sSdlGamepad) { SDL_CloseGamepad(sSdlGamepad); sSdlGamepad = NULL; }
-        if (sSdlJoystick) { SDL_CloseJoystick(sSdlJoystick); sSdlJoystick = NULL; }
-        sLastGamepad = sSelectedGamepad;
-        if (SDL_IsGamepad(sSelectedGamepad)) {
-            sSdlGamepad = SDL_OpenGamepad(sSelectedGamepad);
-            if (sSdlGamepad != NULL) {
-                sSdlHaptic = controller_sdl_init_haptics();
-            }
-        } else {
-            sSdlJoystick = SDL_OpenJoystick(sSelectedGamepad);
-            if (!sSdlJoystick) { return; }
-        }
-    }
-
     int16_t leftx = 0, lefty = 0, rightx = 0, righty = 0;
     int16_t ltrig = 0, rtrig = 0;
-    if (sSdlGamepad) {
-        leftx = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFTX);
-        lefty = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFTY);
-        rightx = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHTX);
-        righty = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHTY);
-        ltrig = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-        rtrig = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+
+    if (couch_coop_is_worker()) {
+        struct CouchSlotShm *shm = couch_coop_worker_get_shm();
+        if (!shm || !shm->padConnected) { return; }
+        leftx = shm->padLeftX;
+        lefty = shm->padLeftY;
+        rightx = shm->padRightX;
+        righty = shm->padRightY;
+        ltrig = shm->padLeftTrigger;
+        rtrig = shm->padRightTrigger;
+        uint32_t mask = shm->padButtonsMask;
         for (u32 i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
-            const bool new = SDL_GetGamepadButton(sSdlGamepad, i);
-            update_button(i, new);
+            update_button(i, (mask & (1u << i)) != 0);
         }
-    } else if (sSdlJoystick) {
-        int axis_count = SDL_GetNumJoystickAxes(sSdlJoystick);
-        if (axis_count >= 2) {
-            leftx = SDL_GetJoystickAxis(sSdlJoystick, 0);
-            lefty = SDL_GetJoystickAxis(sSdlJoystick, 1);
+    } else {
+        SDL_UpdateGamepads();
+        couch_coop_host_update_controllers();
+
+        if (sSdlGamepad != NULL && !SDL_GamepadConnected(sSdlGamepad)) {
+            if (sSdlHaptic) { SDL_CloseHaptic(sSdlHaptic); sSdlHaptic = NULL; }
+            SDL_CloseGamepad(sSdlGamepad);
+            sSdlGamepad = NULL;
         }
-        if (axis_count >= 4) {
-            rightx = SDL_GetJoystickAxis(sSdlJoystick, 2);
-            righty = SDL_GetJoystickAxis(sSdlJoystick, 5); // Specific to N64 controller
-        }
-        if (axis_count >= 6) {
-            ltrig = SDL_GetJoystickAxis(sSdlJoystick, 3);
-            rtrig = SDL_GetJoystickAxis(sSdlJoystick, 4);
+        if (sSdlJoystick != NULL && !SDL_JoystickConnected(sSdlJoystick)) {
+            SDL_CloseJoystick(sSdlJoystick);
+            sSdlJoystick = NULL;
         }
 
-        int button_count = SDL_GetNumJoystickButtons(sSdlJoystick);
-        for (int i = 0; i < button_count && i < MAX_JOYBUTTONS; ++i) {
-            update_button(i, SDL_GetJoystickButton(sSdlJoystick, i));
+        if ((!sSdlGamepad && !sSdlJoystick) || sLastGamepad != sSelectedGamepad) {
+            int numJoysticks;
+            SDL_JoystickID *ids = SDL_GetJoysticks(&numJoysticks);
+            if (ids == NULL) { return; }
+            if ((int)configGamepadNumber >= numJoysticks) { configGamepadNumber = MAX(numJoysticks - 1, 0); }
+            if (numJoysticks <= 0) {
+                SDL_free(ids);
+                return;
+            }
+            sSelectedGamepad = ids[configGamepadNumber];
+            SDL_free(ids);
+
+            if (sSdlHaptic) { SDL_CloseHaptic(sSdlHaptic); sSdlHaptic = NULL; }
+            if (sSdlGamepad) { SDL_CloseGamepad(sSdlGamepad); sSdlGamepad = NULL; }
+            if (sSdlJoystick) { SDL_CloseJoystick(sSdlJoystick); sSdlJoystick = NULL; }
+            sLastGamepad = sSelectedGamepad;
+            if (SDL_IsGamepad(sSelectedGamepad)) {
+                sSdlGamepad = SDL_OpenGamepad(sSelectedGamepad);
+                if (sSdlGamepad != NULL) {
+                    sSdlHaptic = controller_sdl_init_haptics();
+                }
+            } else {
+                sSdlJoystick = SDL_OpenJoystick(sSelectedGamepad);
+                if (!sSdlJoystick) { return; }
+            }
+        }
+
+        if (sSdlGamepad) {
+            leftx = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFTX);
+            lefty = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFTY);
+            rightx = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHTX);
+            righty = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHTY);
+            ltrig = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+            rtrig = SDL_GetGamepadAxis(sSdlGamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+            for (u32 i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
+                const bool new = SDL_GetGamepadButton(sSdlGamepad, i);
+                update_button(i, new);
+            }
+        } else if (sSdlJoystick) {
+            int axis_count = SDL_GetNumJoystickAxes(sSdlJoystick);
+            if (axis_count >= 2) {
+                leftx = SDL_GetJoystickAxis(sSdlJoystick, 0);
+                lefty = SDL_GetJoystickAxis(sSdlJoystick, 1);
+            }
+            if (axis_count >= 4) {
+                rightx = SDL_GetJoystickAxis(sSdlJoystick, 2);
+                righty = SDL_GetJoystickAxis(sSdlJoystick, 5); // Specific to N64 controller
+            }
+            if (axis_count >= 6) {
+                ltrig = SDL_GetJoystickAxis(sSdlJoystick, 3);
+                rtrig = SDL_GetJoystickAxis(sSdlJoystick, 4);
+            }
+
+            int button_count = SDL_GetNumJoystickButtons(sSdlJoystick);
+            for (int i = 0; i < button_count && i < MAX_JOYBUTTONS; ++i) {
+                update_button(i, SDL_GetJoystickButton(sSdlJoystick, i));
+            }
         }
     }
 
@@ -365,6 +394,10 @@ static void controller_sdl_read(OSContPad *pad) {
 
 static void controller_sdl_rumble_play(f32 strength, f32 length) {
     if (strength < 0 || strength > 1) { return; } // make sure strengh is between 0 and 1
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_send_rumble(strength, length);
+        return;
+    }
     if (sSdlHaptic) {
         // play rumble haptics
         SDL_PlayHapticRumble(sSdlHaptic, strength, (u32)(length * 1000.0f));
@@ -379,6 +412,10 @@ static void controller_sdl_rumble_play(f32 strength, f32 length) {
 }
 
 static void controller_sdl_rumble_stop(void) {
+    if (couch_coop_is_worker()) {
+        couch_coop_worker_send_rumble(0.0f, 0.0f);
+        return;
+    }
     if (sSdlHaptic) {
         SDL_StopHapticRumble(sSdlHaptic);
     } else {

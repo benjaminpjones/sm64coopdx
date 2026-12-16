@@ -19,6 +19,7 @@
 #include "rom_assets.h"
 #include "rom_checker.h"
 #include "pc_main.h"
+#include "couch_coop/couch_coop.h"
 #include "loading.h"
 #include "cliopts.h"
 #include "configfile.h"
@@ -206,6 +207,10 @@ static u32 get_display_refresh_rate(void) {
     static u32 refreshRate = 0;
 
     if (!refreshRate) {
+        if (couch_coop_is_worker()) {
+            refreshRate = 60;
+            return refreshRate;
+        }
         SDL_DisplayID display = SDL_GetPrimaryDisplay();
         const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(display);
 
@@ -231,6 +236,16 @@ static u32 get_target_refresh_rate(void) {
 
 static void select_graphics_backend(void) {
     if (gCLIOpts.headless) {
+        return;
+    }
+
+    if (couch_coop_is_worker()) {
+        struct CouchSlotShm *shm = couch_coop_worker_get_shm();
+        gRenderApi = &gfx_opengl_api;
+        gAudioApi  = (shm && shm->audioMode == COUCH_AUDIO_MUTED) ? &audio_null : &audio_sdl;
+        if (!gAudioApi->init()) {
+            gAudioApi = &audio_null;
+        }
         return;
     }
 
@@ -346,13 +361,19 @@ void produce_interpolation_frames_and_delay(void) {
 static s16 sAudioBuffer[SAMPLES_HIGH * 2 * 2] = { 0 };
 
 inline static void buffer_audio(void) {
-    bool shouldMute = (configMuteFocusLoss && !gfx_wm_has_focus()) || (gMasterVolume == 0);
+    struct CouchSlotShm *workerShm = couch_coop_worker_get_shm();
+    bool workerMuted = workerShm && (workerShm->audioMode == COUCH_AUDIO_MUTED);
+    bool workerSfxOnly = workerShm && (workerShm->audioMode == COUCH_AUDIO_SFX_ONLY);
+    bool shouldMute = workerMuted || (configMuteFocusLoss && !gfx_wm_has_focus()) || (gMasterVolume == 0);
     audio_custom_update_volume();
 
     if (!shouldMute) {
-        set_sequence_player_volume(SEQ_PLAYER_LEVEL, (f32)configMusicVolume / 127.0f * (f32)gLuaVolumeLevel / 127.0f);
-        set_sequence_player_volume(SEQ_PLAYER_SFX,   (f32)configSfxVolume / 127.0f * (f32)gLuaVolumeSfx / 127.0f);
-        set_sequence_player_volume(SEQ_PLAYER_ENV,   (f32)configEnvVolume / 127.0f * (f32)gLuaVolumeEnv / 127.0f);
+        f32 musicVol = workerSfxOnly ? 0.0f : ((f32)configMusicVolume / 127.0f * (f32)gLuaVolumeLevel / 127.0f);
+        f32 envVol   = workerSfxOnly ? 0.0f : ((f32)configEnvVolume / 127.0f * (f32)gLuaVolumeEnv / 127.0f);
+        f32 sfxScale = workerSfxOnly ? 0.72f : 1.0f;
+        set_sequence_player_volume(SEQ_PLAYER_LEVEL, musicVol);
+        set_sequence_player_volume(SEQ_PLAYER_SFX,   (f32)configSfxVolume / 127.0f * (f32)gLuaVolumeSfx / 127.0f * sfxScale);
+        set_sequence_player_volume(SEQ_PLAYER_ENV,   envVol);
     }
 
     int samplesLeft = gAudioApi->buffered();
@@ -466,7 +487,8 @@ void audio_shutdown(void) {
 }
 
 void game_deinit(void) {
-    if (gGameInited) { configfile_save(configfile_name()); }
+    couch_coop_host_shutdown();
+    if (gGameInited && !couch_coop_is_worker()) { configfile_save(configfile_name()); }
     controller_shutdown();
     audio_shutdown();
     network_shutdown(true, true, false, false);
@@ -520,6 +542,9 @@ void* main_game_init(UNUSED void* dummy) {
 int main(int argc, char *argv[]) {
     // handle terminal arguments
     if (!parse_cli_opts(argc, argv)) { return 0; }
+    if (gCLIOpts.couchWorkerShm[0] && !couch_coop_worker_open(gCLIOpts.couchWorkerShm)) {
+        return 1;
+    }
 
 #ifdef _WIN32
     // handle Windows console
